@@ -1,0 +1,40 @@
+# Render Free Tier Blueprint for AgriSathi Django API
+# Pair with a free Neon/Supabase PostgreSQL URL (DATABASE_URL) and
+# Cloudflare Pages / Vercel for the React frontend (frontend/).
+
+services:
+  - type: web
+    name: agrisathi-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements-prod.txt && python manage.py migrate --noinput && python manage.py seed_roles && python manage.py collectstatic --noinput
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 90
+    healthCheckPath: /api/v1/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        value: .onrender.com,agrisathi-smart.vercel.app,.vercel.app
+      - key: SECURE_SSL_REDIRECT
+        value: "false"
+      - key: SERVE_MEDIA
+        value: "true"
+      - key: FRONTEND_URL
+        value: https://agrisathi-smart.vercel.app
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: https://agrisathi-smart.vercel.app,https://agrisathi-api.onrender.com
+      - key: DATABASE_URL
+        value: ""
+      - key: TRACE_PUBLIC_BASE_URL
+        value: https://agrisathi-smart.vercel.app
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: OPENAI_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai

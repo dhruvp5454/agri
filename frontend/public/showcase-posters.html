@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgriSathi — Futuristic All-Features 3-Wall Exhibition Pack</title>
+  <style>
+    :root {
+      --bg-deep: #02180d;
+      --emerald-dark: #064e3b;
+      --emerald: #10b981;
+      --cyan-glow: #2dd4bf;
+      --gold: #fbbf24;
+      --gold-dark: #d97706;
+      --ink: #0f172a;
+      --slate: #475569;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: #030712;
+      color: var(--ink);
+      padding: 22px 14px;
+    }
+
+    .toolbar {
+      max-width: 245mm;
+      margin: 0 auto 20px;
+      background: linear-gradient(135deg, #02180d, #064e3b);
+      color: white;
+      border: 1px solid rgba(45, 212, 191, 0.35);
+      border-radius: 14px;
+      padding: 15px 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 0 28px rgba(16, 185, 129, 0.25);
+    }
+
+    .toolbar h1 { font-size: 18px; font-weight: 800; color: #ecfdf5; }
+    .toolbar p { font-size: 12.5px; color: #99f6e4; margin-top: 2px; }
+
+    .btn-print {
+      background: linear-gradient(135deg, #2dd4bf, #10b981);
+      color: #02180d;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 20px;
+      font-size: 13.5px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    .sheet {
+      width: 210mm;
+      min-height: 297mm;
+      margin: 0 auto 26px;
+      background: #f8fafc;
+      border-radius: 14px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border: 2.5px solid #10b981;
+      box-shadow: 0 0 42px rgba(16, 185, 129, 0.24);
+      page-break-after: always;
+    }
+
+    .sheet.center-wall {
+      width: 248mm;
+      min-height: 235mm;
+    }
+
+    /* Futuristic Hex / Circuit Grid Backdrop */
+    .cyber-bg {
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(circle at 85% 15%, rgba(45, 212, 191, 0.12) 0%, transparent 45%),
+        radial-gradient(circle at 12% 80%, rgba(251, 191, 36, 0.08) 0%, transparent 40%),
+        linear-gradient(to right, rgba(16, 185, 129, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(16, 185, 129, 0.05) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 12mm 12mm, 12mm 12mm;
+      pointer-events: none;
+    }
+
+    .cyber-header {
+      position: relative;
+      background: linear-gradient(135deg, #02180d 0%, #064e3b 60%, #0f766e 100%);
+      color: white;
+      padding: 11mm 11mm 9mm;
+      border-bottom: 3px solid var(--cyan-glow);
+    }
+
+    .eyebrow {
+      display: inline-block;
+      background: rgba(45, 212, 191, 0.16);
+      border: 1px solid rgba(45, 212, 191, 0.55);
+      color: #99f6e4;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 5px;
+    }
+
+    .cyber-header h2 {
+      font-size: 25px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+    }
+
+    .cyber-header p {
+      font-size: 12px;
+      color: #d1fae5;
+      margin-top: 4px;
+    }
+
+    .body-pad {
+      position: relative;
+      z-index: 2;
+      padding: 5mm 10mm 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8.5px;
+    }
+
+    /* Compact Futuristic Frosted Feature Card */
+    .f-card {
+      background: rgba(255, 255, 255, 0.94);
+      border: 1.5px solid #a7f3d0;
+      border-left: 5px solid var(--emerald);
+      border-radius: 13px;
+      padding: 9px 12px;
+      display: grid;
+      grid-template-columns: 62px 1fr;
+      gap: 11px;
+      align-items: center;
+      box-shadow: 0 5px 14px rgba(2, 24, 13, 0.07);
+    }
+
+    .f-card.gold { border-left-color: var(--gold); }
+
+    .f-stat {
+      width: 62px;
+      height: 58px;
+      border-radius: 11px;
+      background: linear-gradient(155deg, #02180d, #047857);
+      color: #99f6e4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      border: 1px solid rgba(45, 212, 191, 0.45);
+    }
+
+    .f-card.gold .f-stat {
+      background: linear-gradient(155deg, #78350f, #d97706);
+      color: #fef3c7;
+      border-color: rgba(251, 191, 36, 0.65);
+    }
+
+    .f-stat .v { font-size: 18px; font-weight: 900; line-height: 1; }
+    .f-stat .u { font-size: 8.5px; font-weight: 800; text-transform: uppercase; margin-top: 2px; }
+
+    .f-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+
+    .f-top h3 { font-size: 15.5px; font-weight: 800; color: #02180d; }
+
+    .tag {
+      font-size: 9.5px;
+      font-weight: 800;
+      background: #02180d;
+      color: #2dd4bf;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .f-desc { font-size: 11.5px; color: var(--slate); line-height: 1.34; }
+
+    .f-mini-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8.5px;
+    }
+
+    .f-mini {
+      background: rgba(255, 255, 255, 0.94);
+      border: 1.5px solid #99f6e4;
+      border-top: 4px solid #0d9488;
+      border-radius: 12px;
+      padding: 8px 10px;
+      box-shadow: 0 4px 12px rgba(2, 24, 13, 0.06);
+    }
+
+    .f-mini h4 { font-size: 13.5px; font-weight: 800; color: #02180d; margin-bottom: 2px; }
+    .f-mini p { font-size: 11px; color: var(--slate); line-height: 1.3; }
+
+    .cyber-footer {
+      position: relative;
+      z-index: 2;
+      margin-top: 8px;
+      background: linear-gradient(90deg, #02180d, #064e3b, #0f766e);
+      border-top: 3px solid var(--gold);
+      color: white;
+      padding: 9mm 11mm 8mm;
+      min-height: 36mm;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .cyber-footer .cf-title { font-size: 14px; font-weight: 800; color: #fde68a; }
+    .cyber-footer .cf-sub { font-size: 11px; color: #ccfbf1; margin-top: 2px; }
+    .cf-chip {
+      border: 1.5px solid #2dd4bf;
+      background: rgba(45, 212, 191, 0.12);
+      color: #99f6e4;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 6px 11px;
+      border-radius: 10px;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    /* ==================== CENTER WALL ==================== */
+    .center-banner {
+      position: relative;
+      background: linear-gradient(135deg, #02180d 0%, #064e3b 55%, #0f766e 100%);
+      color: white;
+      padding: 8.5mm 11mm;
+      border-bottom: 3px solid var(--cyan-glow);
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .center-banner h1 { font-size: 32px; font-weight: 900; line-height: 1.04; }
+    .center-banner h1 span { color: #2dd4bf; }
+    .center-banner .sub { font-size: 12.2px; color: #ccfbf1; margin-top: 5px; line-height: 1.36; }
+
+    .mock-duo {
+      display: grid;
+      grid-template-columns: 0.9fr 1.2fr;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .glass-device {
+      background: #0f172a;
+      border: 1.5px solid #2dd4bf;
+      border-radius: 12px;
+      padding: 6px;
+      color: #e2e8f0;
+      font-size: 9px;
+      box-shadow: 0 0 18px rgba(45, 212, 191, 0.28);
+    }
+
+    .glass-device .gd-top {
+      font-weight: 900;
+      color: #5eead4;
+      border-bottom: 1px solid rgba(45, 212, 191, 0.25);
+      padding-bottom: 3px;
+      margin-bottom: 4px;
+      font-size: 9.5px;
+    }
+
+    .center-nodes {
+      position: relative;
+      z-index: 2;
+      padding: 4.5mm 10mm 0;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8.5px;
+    }
+
+    .hex-node {
+      background: white;
+      border: 1.5px solid #99f6e4;
+      border-top: 4px solid var(--emerald);
+      border-radius: 12px;
+      padding: 8px 9px;
+      text-align: center;
+      box-shadow: 0 4px 12px rgba(2, 24, 13, 0.06);
+    }
+
+    .hex-node.gold { border-top-color: var(--gold); }
+    .hex-node .icon { font-size: 20px; margin-bottom: 3px; }
+    .hex-node h4 { font-size: 12.5px; font-weight: 800; color: #02180d; }
+    .hex-node p { font-size: 10.5px; color: var(--slate); line-height: 1.3; margin-top: 2px; }
+
+    .center-bottom-row {
+      position: relative;
+      z-index: 2;
+      padding: 8px 10mm 0;
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 10px;
+    }
+
+    .all-features-pillbox {
+      background: white;
+      border: 1.5px solid #a7f3d0;
+      border-radius: 12px;
+      padding: 9px 12px;
+    }
+
+    .all-features-pillbox h4 { font-size: 13px; color: #064e3b; margin-bottom: 5px; }
+    .chip-cloud { display: flex; flex-wrap: wrap; gap: 5px; }
+    .chip {
+      background: #ecfdf5;
+      border: 1px solid #6ee7b7;
+      color: #064e3b;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2.5px 8px;
+      border-radius: 999px;
+    }
+
+    .qr-card {
+      background: linear-gradient(135deg, #ecfdf5, #ffffff);
+      border: 2px solid #064e3b;
+      border-radius: 12px;
+      padding: 9px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .qr-box {
+      width: 72px;
+      height: 72px;
+      border: 2px dashed #059669;
+      border-radius: 9px;
+      background: white;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9.5px;
+      font-weight: 800;
+      text-align: center;
+      color: #064e3b;
+      flex-shrink: 0;
+      padding: 4px;
+    }
+
+    /* Standees */
+    .standee-grid {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 11px;
+      padding: 5mm 10mm;
+    }
+
+    .st-card {
+      border: 2px dashed #059669;
+      border-radius: 14px;
+      overflow: hidden;
+      background: white;
+    }
+
+    .st-head {
+      background: linear-gradient(90deg, #02180d, #0f766e);
+      color: #99f6e4;
+      padding: 8px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      font-weight: 800;
+    }
+
+    .st-num {
+      background: #fbbf24;
+      color: #02180d;
+      padding: 1px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 900;
+    }
+
+    .st-body { padding: 9px 12px; }
+    .st-body h4 { font-size: 14.5px; color: #02180d; }
+    .st-body p { font-size: 11px; color: var(--slate); margin-top: 3px; line-height: 1.35; }
+    .fold-tab {
+      background: #e2e8f0;
+      border-top: 1px dashed #64748b;
+      text-align: center;
+      font-size: 9px;
+      font-weight: 800;
+      color: #475569;
+      padding: 3px;
+    }
+
+    @media print {
+      body { background: white; padding: 0; }
+      .toolbar { display: none; }
+      .sheet { margin: 0 auto; box-shadow: none; border-radius: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <h1>AgriSathi Showcase v3 — Futuristic All-Features Pack (16+ Website Features Highlighted)</h1>
+      <p>Covers every AgriSathi module: Cold Storage, Drip, Well Kuvo, Soil Health, NPK, Rentals, Weather, Digital Twin, Disease Scan, Offline Notes, Voice AI, 90% Solar Subsidies, Insurance, 72h Photo Relief, Mandi &amp; Events!</p>
+    </div>
+    <button class="btn-print" onclick="window.print()">Print / Save Futuristic Pack (PDF)</button>
+  </div>
+
+  <!-- ==================== SHEET 1: LEFT WALL ==================== -->
+  <section class="sheet">
+    <div class="cyber-bg"></div>
+    <header class="cyber-header">
+      <div class="eyebrow">Left Wall &middot; Smart Farm Infrastructure &amp; Field Tech</div>
+      <h2>💧 Plan, Irrigate, Store &amp; Monitor</h2>
+      <p>Interactive calculators &amp; real-time field planning tools &mdash; enter your measurements, get instant cost &amp; resource plans.</p>
+    </header>
+
+    <div class="body-pad">
+      <article class="f-card">
+        <div class="f-stat"><div class="v">40%</div><div class="u">NHB Aid</div></div>
+        <div>
+          <div class="f-top"><h3>❄️ Mini Cold Storage Builder</h3><span class="tag">Prop #1</span></div>
+          <p class="f-desc">Enter room L&times;W&times;H &rarr; get storage MT, PUF panels, cooling load, labour cost &amp; subsidy savings to prevent crop decay.</p>
+        </div>
+      </article>
+
+      <article class="f-card gold">
+        <div class="f-stat"><div class="v">55%</div><div class="u">PMKSY Aid</div></div>
+        <div>
+          <div class="f-top"><h3>🚿 Smart Irrigation Turnkey Kits</h3><span class="tag">Prop #2</span></div>
+          <p class="f-desc">Compare Drip, Micro Sprinkler &amp; Raingun packages with pipes, filters, installation labour, water &amp; electric connection.</p>
+        </div>
+      </article>
+
+      <article class="f-card">
+        <div class="f-stat"><div class="v">2L+</div><div class="u">Liters</div></div>
+        <div>
+          <div class="f-top"><h3>💧 Well (Kuvo) Water Calculator</h3><span class="tag">Prop #3</span></div>
+          <p class="f-desc">Enter well width &amp; depth &rarr; get exact water capacity (Liters), RCC rings/bricks, labour charge &amp; digging timeline.</p>
+        </div>
+      </article>
+
+      <div class="f-mini-grid">
+        <div class="f-mini">
+          <h4>🪱 Soil Health &amp; NPK Planner</h4>
+          <p>Log soil pH &amp; nutrients; compute exact seed &amp; fertilizer bags per acre minus stock owned.</p>
+        </div>
+        <div class="f-mini">
+          <h4>🌦️ Live Weather &amp; Spray Alerts</h4>
+          <p>District 7-day forecast with heatwave, rainfall, frost &amp; safe spraying advisories.</p>
+        </div>
+        <div class="f-mini">
+          <h4>🚜 Tractor &amp; Drone Rentals</h4>
+          <p>Rent or list tractors, rotavators &amp; Kisan Drones for shared community cost savings.</p>
+        </div>
+        <div class="f-mini">
+          <h4>📆 Farm Calendar &amp; Tasks</h4>
+          <p>Sowing-to-harvest reminders, overdue alerts &amp; automated irrigation/spray schedules.</p>
+        </div>
+      </div>
+    </div>
+
+    <footer class="cyber-footer">
+      <div>
+        <div class="cf-title">⚡ Zero Login Needed for All Infrastructure Calculators</div>
+        <div class="cf-sub">Bottom strip kept clear above the 3D Cold Storage &amp; crop field props.</div>
+      </div>
+      <div class="cf-chip">Left Wall<br />Infra &amp; Soil</div>
+    </footer>
+  </section>
+
+  <!-- ==================== SHEET 2: CENTER WALL ==================== -->
+  <section class="sheet center-wall">
+    <div class="cyber-bg"></div>
+    <header class="center-banner">
+      <div>
+        <div class="eyebrow">Next-Gen Full-Stack AgriTech Platform</div>
+        <h1>🌱 Agri<span>Sathi</span></h1>
+        <p class="sub"><strong>One Unified Portal for Every Farmer Need:</strong> Voice AI in Gujarati/Hindi/English, Farm Digital Twin, Smart Calculators, Subsidies, Crop Relief &amp; Live APMC Mandi Intelligence.</p>
+      </div>
+      <div class="mock-duo">
+        <div class="glass-device">
+          <div class="gd-top">🎙️ Voice AI Mitra</div>
+          “કપાસમાં જીવાત અને ખાતર માટે સલાહ...”<br /><br />
+          <span style="color:#4ade80;">✓ Live Gemini Response</span><br />
+          🔊 Reads aloud in ગુજ / हिं / EN
+        </div>
+        <div class="glass-device">
+          <div class="gd-top">🛰️ Farm Digital Twin</div>
+          Zone Map · Moisture · Growth<br />
+          <strong>What-If Simulator:</strong><br />
+          Test irrigation delay &rarr; predict yield &amp; stress before acting!
+        </div>
+      </div>
+    </header>
+
+    <div class="center-nodes">
+      <div class="hex-node">
+        <div class="icon">🛰️</div>
+        <h4>Farm Digital Twin</h4>
+        <p>Live zone stress map &amp; "What-If" simulation before spraying or watering.</p>
+      </div>
+      <div class="hex-node gold">
+        <div class="icon">📸</div>
+        <h4>AI Disease Scan</h4>
+        <p>Upload crop leaf photos for instant disease/pest diagnosis &amp; IPM steps.</p>
+      </div>
+      <div class="hex-node">
+        <div class="icon">⚖️</div>
+        <h4>Sell-or-Store AI</h4>
+        <p>Compare selling today vs cold-storing for higher future price + spoilage loss.</p>
+      </div>
+      <div class="hex-node gold">
+        <div class="icon">📒</div>
+        <h4>Offline Notebook</h4>
+        <p>Record field notes &amp; expenses with zero signal; auto-syncs when online.</p>
+      </div>
+    </div>
+
+    <div class="center-bottom-row">
+      <div class="all-features-pillbox">
+        <h4>✨ Complete End-to-End Farmer Toolkit Inside AgriSathi</h4>
+        <div class="chip-cloud">
+          <span class="chip">🎙️ Gemini Voice AI</span>
+          <span class="chip">❄️ Cold Room Builder</span>
+          <span class="chip">🚿 Drip 55% Subsidy</span>
+          <span class="chip">💧 Kuvo Well Calc</span>
+          <span class="chip">📋 A-to-Z Subsidies</span>
+          <span class="chip">🛡️ Crop Insurance</span>
+          <span class="chip">🆘 72h Crop Photo Relief</span>
+          <span class="chip">📈 Live APMC Mandi</span>
+          <span class="chip">🎪 Govt Agri Melas</span>
+          <span class="chip">💬 Kisan Forum &amp; Experts</span>
+          <span class="chip">🔐 Amazon-Style My Account</span>
+          <span class="chip">📱 QR Traceability</span>
+        </div>
+      </div>
+      <div class="qr-card">
+        <div class="qr-box">Paste Live<br />QR Code</div>
+        <div>
+          <div style="font-size:12.5px; font-weight:900; color:#02180d;">📱 Scan Live Portal</div>
+          <p style="font-size:10.5px; color:var(--slate); margin-top:2px; line-height:1.3;">Test Voice AI, Calculators &amp; <em>My Account</em> right on your phone!</p>
+        </div>
+      </div>
+    </div>
+
+    <footer class="cyber-footer" style="min-height: 22mm; padding: 6mm 11mm;">
+      <div>
+        <div class="cf-title">🏆 React + Django REST + Google Gemini AI + PostgreSQL-Ready Database</div>
+      </div>
+      <div class="cf-chip">Farmer-First UI</div>
+    </footer>
+  </section>
+
+  <!-- ==================== SHEET 3: RIGHT WALL ==================== -->
+  <section class="sheet">
+    <div class="cyber-bg"></div>
+    <header class="cyber-header">
+      <div class="eyebrow">Right Wall &middot; AI, Govt Schemes, Relief &amp; Markets</div>
+      <h2>🤖 AI Advice, Subsidies &amp; Profits</h2>
+      <p>Fast voice answers, direct digital applications with tracking codes, disaster compensation &amp; live mandi intelligence.</p>
+    </header>
+
+    <div class="body-pad">
+      <article class="f-card gold">
+        <div class="f-stat"><div class="v">24&times;7</div><div class="u">Voice AI</div></div>
+        <div>
+          <div class="f-top"><h3>🎙️ Gujarati Voice AI Mitra</h3><span class="tag">Gemini AI</span></div>
+          <p class="f-desc">Floating mic bot understands spoken/typed Gujarati, Hindi &amp; English and speaks practical crop/scheme answers aloud.</p>
+        </div>
+      </article>
+
+      <article class="f-card">
+        <div class="f-stat"><div class="v">90%</div><div class="u">Subsidy</div></div>
+        <div>
+          <div class="f-top"><h3>📋 A-to-Z Govt &amp; Private Subsidies</h3><span class="tag">Prop #5</span></div>
+          <p class="f-desc">Browse PM-KUSUM Solar, Drip &amp; state schemes with clear doc checklists and 1-click submission + tracking number.</p>
+        </div>
+      </article>
+
+      <article class="f-card gold">
+        <div class="f-stat"><div class="v">72h</div><div class="u">Relief</div></div>
+        <div>
+          <div class="f-top"><h3>🆘 Destroyed Crop Photo Relief</h3><span class="tag">Prop #4</span></div>
+          <p class="f-desc">Upload geo-tagged photos of hail, flood or unseasonal rain damage to claim instant SDRF &amp; private relief estimates.</p>
+        </div>
+      </article>
+
+      <div class="f-mini-grid">
+        <div class="f-mini">
+          <h4>🛡️ Multi-Crop Insurance</h4>
+          <p>Compare PMFBY &amp; private crop plans (1.5% Rabi / 2% Kharif) with claim eligibility calculator.</p>
+        </div>
+        <div class="f-mini">
+          <h4>📈 Live Mandi &amp; Sell/Store</h4>
+          <p>Real-time APMC crop rates + profit advisor showing when to store vs sell immediately.</p>
+        </div>
+        <div class="f-mini">
+          <h4>🎪 Agri Events &amp; Melas</h4>
+          <p>Interactive slideshow of upcoming govt KVK workshops, fairs &amp; subsidy camps.</p>
+        </div>
+        <div class="f-mini">
+          <h4>💬 Kisan Forum &amp; Callbacks</h4>
+          <p>Ask local agronomists, attach leaf photos &amp; book callbacks via My Account or Contact.</p>
+        </div>
+      </div>
+    </div>
+
+    <footer class="cyber-footer">
+      <div>
+        <div class="cf-title">🔐 Amazon-Style "My Account" Security &amp; Role Separation</div>
+        <div class="cf-sub">Bottom margin stays completely clear above tabletop props.</div>
+      </div>
+      <div class="cf-chip">Right Wall<br />AI &amp; Schemes</div>
+    </footer>
+  </section>
+
+  <!-- ==================== SHEET 4: FUTURISTIC STANDEE FLAGS ==================== -->
+  <section class="sheet">
+    <div class="cyber-bg"></div>
+    <header class="cyber-header">
+      <div class="eyebrow">Sheet 4 &middot; Futuristic Acrylic/Foam Standees</div>
+      <h2>✂️ Cutout Labels for 3D Grass Model</h2>
+      <p>Glue onto clear plastic folder strips (or toothpicks) + add a ₹50 battery LED strip under the grass border &amp; inside the Cold Shed!</p>
+    </header>
+
+    <div class="standee-grid">
+      <div class="st-card">
+        <div class="st-head"><span>❄️ 1. COLD STORAGE</span><span class="st-num">40% AID</span></div>
+        <div class="st-body">
+          <h4>Mini Cold Room + Solar Roof</h4>
+          <p>Pin beside the red house. Add silver foil solar rectangles on top + warm mini LED inside the doorway.</p>
+        </div>
+        <div class="fold-tab">▲ Fold Back to Stand Upright ▲</div>
+      </div>
+
+      <div class="st-card">
+        <div class="st-head"><span>🚿 2. SMART DRIP &amp; DRONE</span><span class="st-num">55% AID</span></div>
+        <div class="st-body">
+          <h4>Drip Kit + IoT Sensors + Drone</h4>
+          <p>Run black drip threads along crop rows + tiny blue bottle-cap tank + paper 4-rotor drone on clear refill tube.</p>
+        </div>
+        <div class="fold-tab">▲ Fold Back to Stand Upright ▲</div>
+      </div>
+
+      <div class="st-card">
+        <div class="st-head"><span>💧 3. SMART WELL (KUVO)</span><span class="st-num">2L+ LITERS</span></div>
+        <div class="st-body">
+          <h4>Well Calculator + 90% Solar Pump</h4>
+          <p>Stack orange discs into a well with glossy blue cellophane water + tilted mini solar panel beside it.</p>
+        </div>
+        <div class="fold-tab">▲ Fold Back to Stand Upright ▲</div>
+      </div>
+
+      <div class="st-card">
+        <div class="st-head"><span>🆘 4. CROP PHOTO RELIEF</span><span class="st-num">72h CLAIM</span></div>
+        <div class="st-body">
+          <h4>Damaged vs Healthy Crop Zone</h4>
+          <p>Place 2-3 yellowed/drooping twigs in one corner to show instant photo-based SDRF &amp; PMFBY relief.</p>
+        </div>
+        <div class="fold-tab">▲ Fold Back to Stand Upright ▲</div>
+      </div>
+    </div>
+
+    <footer class="cyber-footer">
+      <div>
+        <div class="cf-title">🏆 Judge Demo Tip: Show Phone + Point at Props #1 &rarr; #4</div>
+        <div class="cf-sub">"Every 3D item on our farm model is connected to live Gemini Voice AI, calculators &amp; real Django tracking!"</div>
+      </div>
+    </footer>
+  </section>
+</body>
+</html>

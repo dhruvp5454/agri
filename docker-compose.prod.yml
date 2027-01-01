@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agrisathi}
+      POSTGRES_USER: ${POSTGRES_USER:-agrisathi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agrisathi_change_me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agrisathi} -d ${POSTGRES_DB:-agrisathi}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/docker/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - backend/.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-agrisathi}:${POSTGRES_PASSWORD:-agrisathi_change_me}@db:5432/${POSTGRES_DB:-agrisathi}
+    volumes:
+      - static_vol:/app/staticfiles
+      - media_vol:/app/media
+
+  nginx:
+    build:
+      context: .
+      dockerfile: deploy/docker/frontend.Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - static_vol:/app/staticfiles:ro
+      - media_vol:/app/media:ro
+
+volumes:
+  pgdata:
+  static_vol:
+  media_vol:

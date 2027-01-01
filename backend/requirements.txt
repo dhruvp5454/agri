@@ -1,0 +1,23 @@
+Django>=5.2
+djangorestframework>=3.16
+djangorestframework-simplejwt>=5.3
+django-cors-headers>=4.4
+drf-spectacular>=0.30
+python-dotenv>=1.0
+pandas>=2.2
+numpy>=2.0
+scikit-learn>=1.5
+joblib>=1.4
+Pillow>=10.4
+qrcode>=8.2
+reportlab>=4.2
+pymongo>=4.10
+
+# Optional extras - deliberately NOT installed by default so the project runs without the
+# large downloads. Install only when retraining the disease classifier:
+#   pip install torch torchvision          # train_disease_model --framework torch (default)
+#   pip install "tensorflow>=2.16"         # train_disease_model --framework keras, or .h5 artifacts
+# The shipped disease_model.pt is a TorchScript file: serving predictions needs torch too.
+#
+# Database driver, install only when DATABASE_URL points at PostgreSQL:
+#   pip install "psycopg[binary]>=3.2"

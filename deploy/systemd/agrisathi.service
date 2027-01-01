@@ -1,0 +1,28 @@
+# Systemd unit for running AgriSathi API with Gunicorn on Linux VPS
+# Install at: /etc/systemd/system/agrisathi.service
+# Enable: sudo systemctl daemon-reload && sudo systemctl enable --now agrisathi
+
+[Unit]
+Description=AgriSathi Django REST API (Gunicorn)
+After=network.target postgresql.service
+
+[Service]
+Type=notify
+User=agrisathi
+Group=www-data
+WorkingDirectory=/srv/agrisathi/backend
+EnvironmentFile=/srv/agrisathi/backend/.env
+ExecStart=/srv/agrisathi/.venv/bin/gunicorn config.wsgi:application \
+  --bind 127.0.0.1:8000 \
+  --workers 4 \
+  --timeout 90 \
+  --access-logfile /var/log/agrisathi/access.log \
+  --error-logfile /var/log/agrisathi/error.log
+Restart=always
+RestartSec=5
+ProtectSystem=full
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

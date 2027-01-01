@@ -1,0 +1,776 @@
+"""Code minting, the publish machine, journey events, scans and the QR picture.
+
+Two rules shape this module, mirroring `support/services.py`.
+
+1. **Django decides, not React.** `can_work_batches` is the single test for "may write a
+   traceability row"; every move is checked against `TRANSITIONS` on a locked row; and the farm
+   or listing a batch points at must be the actor's own, whatever the request body claimed.
+   Another farmer's lot is a 404 from the viewset's queryset, so it never reaches this file.
+2. **Nothing is invented.** The code is minted from `secrets`, `published_at` is stamped from
+   the clock when the lot first goes live, a scan is written only by the public verification
+   endpoint, and every figure in `summary()` is an aggregate over the caller's own rows - a
+   ratio with no denominator comes back `None` with a `reason` instead of a plausible number.
+
+A QR code is only a pointer: `qr_target()` builds the URL the picture encodes, and nothing here
+asserts that the records behind it were checked by anybody.
+
+The passport says who said what. `event_provenance()` reads a journey entry's `recorded_by`
+rather than a stored label, and `verify_event()` is the only thing that can put an entry in the
+"checked" state - an administrator, against the lot's own records, with a note about what the
+check was. That is the whole meaning of it: no lab test, no inspection, no certificate, and no
+copy in this file may imply one.
+
+No notification is ever sent from this module. A batch has no counterparty - publishing your
+own lot tells nobody but you, and `notifications.services.notify` would have to invent a
+recipient to say anything.
+
+SQLite has no row locks in production, but `_lock` below is the project's `select_for_update`
+pattern (see `support/services.py`), so the same code is safe on a backend that does.
+"""
+from __future__ import annotations
+
+import io
+from decimal import Decimal
+
+from django.conf import settings
+from django.db import connection, transaction
+from django.db.models import Count, Q, Sum
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from accounts.models import Role
+from accounts.services import has_role, is_platform_admin
+from core.exceptions import ServiceUnavailableError
+from traceability.models import BatchEvent, BatchScan, ProduceBatch
+
+#: The page a traceability notification would open, if this app ever sent one.
+TRACE_LINK = "/trace"
+
+#: The only legal graph. Publishing is the only way out of `draft`, withdrawing is the only
+#: way off a live lot, and `withdrawn -> published` lets a farmer correct a record and put the
+#: same code back into circulation rather than reprinting a label.
+TRANSITIONS = {
+    ProduceBatch.Status.DRAFT: {ProduceBatch.Status.PUBLISHED},
+    ProduceBatch.Status.PUBLISHED: {ProduceBatch.Status.WITHDRAWN},
+    ProduceBatch.Status.WITHDRAWN: {ProduceBatch.Status.PUBLISHED},
+}
+
+#: What each action may move the lot to, for the error text and the tests.
+ACTION_TARGET = {
+    "publish": ProduceBatch.Status.PUBLISHED,
+    "withdraw": ProduceBatch.Status.WITHDRAWN,
+}
+
+#: The QR formats the endpoint serves, mapped to their media type and file suffix.
+QR_FORMATS = {
+    "svg": ("image/svg+xml", ".svg"),
+    "png": ("image/png", ".png"),
+}
+DEFAULT_QR_FORMAT = "svg"
+
+#: Longest code a caller may hand the lookup endpoint, so a pasted blob cannot turn into a
+#: pointless full-table scan.
+MAX_CODE_LENGTH = 80
+
+WRITE_ROLE_MESSAGE = (
+    "The Farmer workspace is not enabled on your account, so you cannot keep crop traces. "
+    "An AgriSathi administrator may do it for you."
+)
+
+# ------------------------------------------------------------------ provenance
+
+#: Who typed a journey entry. Derived from `BatchEvent.recorded_by` on every read and never
+#: stored: an entry must keep saying who wrote it even if that account's roles change later.
+PROVENANCE_FARMER = "farmer_entered"
+PROVENANCE_STAFF = "entered_by_agrisathi_staff"
+PROVENANCE_OTHER = "entered_by_another_account"
+PROVENANCE_UNATTRIBUTED = "unattributed"
+PROVENANCE_VALUES = [PROVENANCE_FARMER, PROVENANCE_STAFF, PROVENANCE_OTHER,
+                     PROVENANCE_UNATTRIBUTED]
+
+PROVENANCE_LABELS = {
+    PROVENANCE_FARMER: "Entered by the farmer",
+    PROVENANCE_STAFF: "Entered by an AgriSathi administrator",
+    PROVENANCE_OTHER: "Entered by another AgriSathi account",
+    PROVENANCE_UNATTRIBUTED: "Entered by an account that has since been removed",
+}
+
+#: Where each figure on the passport comes from. `system_derived` is AgriSathi's own clock or
+#: its own arithmetic over the farmer's number - never a measurement of the lot itself.
+SOURCE_FARMER = "farmer_entered"
+SOURCE_SYSTEM = "system_derived"
+SOURCE_PROFILE = "account_profile"
+SOURCE_FARM = "farm_records"
+SOURCE_NOT_RECORDED = "not_recorded"
+
+SOURCE_LABELS = {
+    SOURCE_FARMER: "Entered by the farmer",
+    SOURCE_SYSTEM: "Generated by AgriSathi",
+    SOURCE_PROFILE: "From the farmer's AgriSathi profile",
+    SOURCE_FARM: "From the farm record",
+    SOURCE_NOT_RECORDED: "Not recorded",
+}
+
+#: Shown beside any checked stage. Deliberately narrow: a check compares an entry with the
+#: records AgriSathi holds. It is not a lab test, an inspection, a certificate or a guarantee,
+#: and no copy in this app may call it one.
+VERIFICATION_MEANING = (
+    "A checked stage means an AgriSathi administrator compared this entry with the records "
+    "AgriSathi already holds for this lot. It is not a lab test, an inspection, a "
+    "certification, or a guarantee about the crop."
+)
+
+VERIFY_ROLE_MESSAGE = (
+    "Only an AgriSathi administrator can mark a journey stage as checked. A farmer cannot "
+    "check their own record - that is whose opinion the check is meant to be independent of."
+)
+
+
+def event_provenance(event, batch=None) -> str:
+    """Who typed this entry, read off `recorded_by` rather than from a stored label.
+
+    `batch` is passed by every caller that already has the lot; without it the recorder's
+    comparison costs one extra query per stage, which is exactly what the prefetched journey
+    exists to avoid.
+    """
+    recorder_id = getattr(event, "recorded_by_id", None)
+    if recorder_id is None:
+        return PROVENANCE_UNATTRIBUTED
+    owner_id = batch.farmer_id if batch is not None else event.batch.farmer_id
+    if recorder_id == owner_id:
+        return PROVENANCE_FARMER
+    # The journey is always read with `recorded_by` joined in (see `timeline` and the viewset's
+    # prefetch), so this costs nothing and still names the role honestly.
+    return (PROVENANCE_STAFF if is_platform_admin(event.recorded_by)
+            else PROVENANCE_OTHER)
+
+
+def provenance_bundle(event, batch=None) -> dict:
+    """The passport's two axes for one entry: who typed it, and whether anybody checked it.
+
+    `checked` reads `verified_at` - the stamp is the evidence, because `verified_by` goes null
+    again if the administrator's account is deleted while their check stands.
+    """
+    provenance = event_provenance(event, batch)
+    return {
+        "provenance": provenance,
+        "provenance_label": PROVENANCE_LABELS[provenance],
+        "checked": event.verified_at is not None,
+        "checked_on": event.verified_at,
+    }
+
+
+def field_provenance(batch) -> list:
+    """Which of the figures a verifier sees were typed by a person and which AgriSathi made up.
+
+    Derived from the row in front of us, and `not_recorded` is a real answer: a blank variety
+    is reported as blank rather than as something the farmer entered.
+    """
+    rows = [
+        ("crop_name", "Crop", SOURCE_FARMER, bool(batch.crop_name)),
+        ("variety", "Variety", SOURCE_FARMER, bool(batch.variety)),
+        ("quantity", "Quantity you recorded", SOURCE_FARMER,
+         batch.quantity_quintal is not None),
+        ("quantity_band", "Quantity band a scanner sees", SOURCE_SYSTEM, True),
+        ("harvest_date", "Harvest date", SOURCE_FARMER, batch.harvest_date is not None),
+        ("grade", "Grade", SOURCE_FARMER, batch.grade != ProduceBatch.Grade.UNGRADED),
+        ("moisture_percent", "Moisture", SOURCE_FARMER, batch.moisture_percent is not None),
+        ("packaging", "Packaging", SOURCE_FARMER, bool(batch.packaging)),
+        ("public_code", "Trace code", SOURCE_SYSTEM, True),
+        ("published_at", "Published on", SOURCE_SYSTEM, batch.published_at is not None),
+        ("farmer_name", "Farmer name shown", SOURCE_PROFILE, True),
+        ("location_label", "Village area", SOURCE_FARM,
+         bool(batch.share_location and batch.coarse_location)),
+        ("journey", "Journey stages", SOURCE_FARMER, True),
+    ]
+    return [
+        {"key": key, "label": label,
+         "source": source if present else SOURCE_NOT_RECORDED,
+         "source_label": SOURCE_LABELS[source if present else SOURCE_NOT_RECORDED]}
+        for key, label, source, present in rows
+    ]
+
+
+# ------------------------------------------------------------------ who may act
+
+
+def can_work_batches(user) -> bool:
+    """A farmer with an approved grant, or an AgriSathi administrator giving oversight."""
+    if not getattr(user, "pk", None):
+        return False
+    return is_platform_admin(user) or has_role(user, Role.FARMER)
+
+
+def assert_can_work(user, action) -> None:
+    """The write-side gate every mutating service re-checks, independent of the view."""
+    if not can_work_batches(user):
+        raise PermissionDenied(f"{WRITE_ROLE_MESSAGE} (attempted: {action})")
+
+
+def can_manage(batch, user) -> bool:
+    """May this account edit or end *this* lot? Its own farmer, or an administrator."""
+    if not getattr(user, "pk", None) or not can_work_batches(user):
+        return False
+    return batch.farmer_id == user.pk or is_platform_admin(user)
+
+
+def can_move(batch, target, user) -> bool:
+    """`can_publish` / `can_withdraw`, from the same graph the action itself is checked against.
+
+    The serializer's button flags and `_move` read one table, so a page can never offer a move
+    the service is about to refuse.
+    """
+    return can_manage(batch, user) and target in TRANSITIONS[batch.status]
+
+
+def _lock(model, **kwargs):
+    qs = model.objects.filter(**kwargs)
+    if connection.features.has_select_for_update:
+        qs = qs.select_for_update()
+    return qs
+
+
+def _batch(batch_id, *, for_update=True):
+    """One batch by id, locked, with its farmer and farm already joined."""
+    qs = ProduceBatch.objects.select_related("farmer", "farm", "listing")
+    if for_update and connection.features.has_select_for_update:
+        qs = qs.select_for_update()
+    batch = qs.filter(pk=batch_id).first()
+    if batch is None:
+        raise ValidationError({"batch": "No traceability batch with that id."})
+    return batch
+
+
+def _apply(batch, target):
+    if target not in TRANSITIONS[batch.status]:
+        raise ValidationError({
+            "status": f"Cannot move this batch from '{batch.status}' to '{target}'."
+        })
+    batch.status = target
+
+
+# ------------------------------------------------------------------ codes
+
+
+def normalize_code(raw) -> str:
+    """The canonical form of a code a human typed or a phone pasted.
+
+    Case-insensitive, whitespace-tolerant, and a full verification URL (what a QR scanner
+    often hands back) is reduced to the code in its last path segment. No regex, no lookup:
+    this is pure text shaping, so a malformed input cannot error out.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if "/verify/" in text:
+        text = text.split("/verify/")[-1]
+    # Drop a query string or a trailing slash a scanner may have kept.
+    text = text.split("?")[0].split("#")[0].strip().strip("/")
+    return text.upper()
+
+
+def qr_target(batch) -> str:
+    """The exact string the QR picture encodes: the public verification page for this lot."""
+    base = (getattr(settings, "TRACE_PUBLIC_BASE_URL", "") or "").rstrip("/")
+    return f"{base}/verify/{batch.public_code}"
+
+
+def find_published(code):
+    """The published lot behind a code, case-insensitively, or None.
+
+    Only ever `published` rows: a draft or withdrawn code is indistinguishable from an unknown
+    one to the caller, which is exactly what keeps a withdrawal from advertising that a lot
+    existed.
+    """
+    cleaned = normalize_code(code)
+    if not cleaned or len(cleaned) > MAX_CODE_LENGTH:
+        return None
+    return (ProduceBatch.objects.select_related("farmer", "farm")
+            .filter(public_code__iexact=cleaned, status=ProduceBatch.Status.PUBLISHED)
+            .first())
+
+
+# ------------------------------------------------------------------ writes
+
+
+@transaction.atomic
+def create_batch(*, actor, farmer=None, crop_name, harvest_date, quantity_quintal,
+                 variety="", grade=ProduceBatch.Grade.UNGRADED, moisture_percent=None,
+                 packaging="", notes="", farm=None, listing=None,
+                 share_location=False, share_contact=False):
+    """Store a new lot. The code is minted by the model, the status starts at `draft`."""
+    assert_can_work(actor, "record a crop trace")
+    clean_crop = (crop_name or "").strip()
+    if not clean_crop:
+        raise ValidationError({"crop_name": "Say which crop this lot is."})
+    _validate_quantity(quantity_quintal)
+    _validate_harvest_date(harvest_date)
+    _validate_moisture(moisture_percent)
+    owner = farmer if farmer is not None else actor
+    _assert_owns_links(actor, farm=farm, listing=listing)
+
+    return ProduceBatch.objects.create(
+        farmer=owner, farm=farm, crop_name=clean_crop, variety=(variety or "").strip(),
+        quantity_quintal=quantity_quintal, harvest_date=harvest_date, grade=grade,
+        moisture_percent=moisture_percent, packaging=(packaging or "").strip(),
+        notes=(notes or "").strip(), listing=listing,
+        share_location=bool(share_location), share_contact=bool(share_contact),
+        status=ProduceBatch.Status.DRAFT,
+    )
+
+
+#: The fields a PATCH may change. `status`, `published_at` and `public_code` are not in it -
+#: those move through the actions below, and a request body cannot decide any of them.
+EDITABLE_FIELDS = ["crop_name", "variety", "quantity_quintal", "harvest_date", "grade",
+                   "moisture_percent", "packaging", "notes", "farm", "listing",
+                   "share_location", "share_contact"]
+
+
+@transaction.atomic
+def update_batch(*, batch_id, actor, changes):
+    """Apply an owner's edit, field by field, keeping the published code stable."""
+    assert_can_work(actor, "edit a crop trace")
+    batch = _batch(batch_id)
+    unknown = set(changes) - set(EDITABLE_FIELDS)
+    if unknown:
+        raise ValidationError({"fields": f"Cannot change: {', '.join(sorted(unknown))}."})
+    if not changes:
+        raise ValidationError({"fields": "Nothing to change was supplied."})
+
+    for key, value in list(changes.items()):
+        if key == "crop_name":
+            text = (value or "").strip()
+            if not text:
+                raise ValidationError({"crop_name": "Say which crop this lot is."})
+            changes[key] = text
+        elif key == "variety":
+            changes[key] = (value or "").strip()
+        elif key == "quantity_quintal":
+            _validate_quantity(value)
+        elif key == "harvest_date":
+            _validate_harvest_date(value)
+        elif key == "moisture_percent":
+            _validate_moisture(value)
+        elif key in ("farm", "listing"):
+            _assert_owns_links(actor, **{key: value})
+        elif key == "grade" and value not in ProduceBatch.Grade.values:
+            raise ValidationError({"grade": f"'{value}' is not a grade AgriSathi offers."})
+
+    for key, value in changes.items():
+        setattr(batch, key, value)
+    batch.save(update_fields=list(changes) + ["updated_at"])
+    return batch
+
+
+@transaction.atomic
+def delete_batch(*, batch_id, actor):
+    """Drop the lot and, by cascade, its journey and its scan history."""
+    assert_can_work(actor, "delete a crop trace")
+    batch = _batch(batch_id)
+    # Return the label rather than the row, so a caller cannot serialize a deleted object.
+    label = batch.public_code
+    batch.delete()
+    return label
+
+
+@transaction.atomic
+def publish_batch(*, batch_id, actor):
+    """`draft|withdrawn -> published`: the code starts resolving, and stops being private."""
+    return _move(batch_id, actor, "publish")
+
+
+@transaction.atomic
+def withdraw_batch(*, batch_id, actor):
+    """`published -> withdrawn`: the same code now 404s, so a printed label goes dead."""
+    return _move(batch_id, actor, "withdraw")
+
+
+def _move(batch_id, actor, action):
+    assert_can_work(actor, f"{action} a crop trace")
+    batch = _batch(batch_id)
+    target = ACTION_TARGET[action]
+    _apply(batch, target)
+    if target == ProduceBatch.Status.PUBLISHED and batch.published_at is None:
+        # The first time this lot went live. A later republish keeps that date: "published
+        # since" must not silently move forward when the farmer only fixed a spelling.
+        batch.published_at = timezone.now()
+    batch.save(update_fields=["status", "published_at", "updated_at"])
+    return batch
+
+
+@transaction.atomic
+def record_event(*, batch_id, actor, stage, occurred_on, label="", note=""):
+    """One stage on the journey, stamped with the account that recorded it."""
+    assert_can_work(actor, "record a crop trace stage")
+    batch = _batch(batch_id)
+    if stage not in BatchEvent.Stage.values:
+        raise ValidationError({"stage": f"'{stage}' is not a stage AgriSathi records."})
+    if occurred_on is None:
+        raise ValidationError({"occurred_on": "Which date did this happen?"})
+    if occurred_on > timezone.localdate():
+        raise ValidationError({"occurred_on": "A stage cannot be recorded for a future date."})
+    return BatchEvent.objects.create(
+        batch=batch, stage=stage, occurred_on=occurred_on,
+        label=(label or "").strip(), note=(note or "").strip(), recorded_by=actor,
+    )
+
+
+#: What a caller may write about a check. The cap is the column's, stated here so the error
+#: message and the database agree.
+VERIFICATION_NOTE_MAX = 200
+
+
+@transaction.atomic
+def verify_event(*, event_id, actor, batch=None, note=""):
+    """Stamp one journey entry as compared against the lot's own records by this administrator.
+
+    Two rules keep the check worth something. Only a platform administrator may record one - a
+    farmer cannot check their own story - and the entry it lands on must belong to the lot in
+    the URL, so a body cannot point a check at somebody else's stage. Re-checking replaces the
+    earlier stamp rather than stacking a history, because what a reader needs is the current
+    position, and `verification_note` says what this check was.
+    """
+    if not is_platform_admin(actor):
+        raise PermissionDenied(VERIFY_ROLE_MESSAGE)
+    event = _event(event_id, batch=batch)
+    text = (note or "").strip()
+    if len(text) > VERIFICATION_NOTE_MAX:
+        raise ValidationError({
+            "note": f"A check note is at most {VERIFICATION_NOTE_MAX} characters."})
+    event.verified_by = actor
+    event.verified_at = timezone.now()
+    event.verification_note = text
+    event.save(update_fields=["verified_by", "verified_at", "verification_note", "updated_at"])
+    return event
+
+
+@transaction.atomic
+def clear_event_check(*, event_id, actor, batch=None):
+    """Take the check off an entry again - the stamp is a decision, so it can be reversed."""
+    if not is_platform_admin(actor):
+        raise PermissionDenied(VERIFY_ROLE_MESSAGE)
+    event = _event(event_id, batch=batch)
+    event.verified_by = None
+    event.verified_at = None
+    event.verification_note = ""
+    event.save(update_fields=["verified_by", "verified_at", "verification_note", "updated_at"])
+    return event
+
+
+def can_verify_event(event, user) -> bool:
+    """The button flag, from the same test `verify_event` runs - never a separate opinion."""
+    return bool(getattr(user, "pk", None)) and is_platform_admin(user)
+
+
+def _event(event_id, *, batch=None):
+    """One journey entry, and only one belonging to this lot."""
+    qs = BatchEvent.objects.select_related("batch", "recorded_by", "verified_by")
+    if batch is not None:
+        qs = qs.filter(batch=batch)
+    event = qs.filter(pk=event_id).first()
+    if event is None:
+        raise ValidationError({"event": "No journey stage with that id on this lot."})
+    return event
+
+
+@transaction.atomic
+def record_scan(*, batch, user=None):
+    """Count one look at a public lot: a batch id, an optional signed-in account, and a clock.
+
+    Nothing else is stored, ever - no IP, no user agent, no geolocation - because this count is
+    about how much interest a lot draws, not about who looked.
+    """
+    account = user if getattr(user, "pk", None) else None
+    return BatchScan.objects.create(batch=batch, user=account)
+
+
+# ------------------------------------------------------------------ validation
+
+
+def _validate_quantity(value):
+    if value is None:
+        raise ValidationError({"quantity_quintal": "How much was harvested, in quintals?"})
+    try:
+        quantity = Decimal(str(value))
+    except Exception:
+        raise ValidationError({"quantity_quintal": "Quantity must be a number."})
+    if quantity <= 0:
+        raise ValidationError({"quantity_quintal": "A lot must be more than zero quintals."})
+
+
+def _validate_harvest_date(value):
+    if value is None:
+        raise ValidationError({"harvest_date": "When was this lot harvested?"})
+    if value > timezone.localdate():
+        raise ValidationError({
+            "harvest_date": "A traceable lot is a lot that has been harvested - the date "
+                            "cannot be in the future."
+        })
+
+
+def _validate_moisture(value):
+    if value in (None, ""):
+        return
+    try:
+        moisture = Decimal(str(value))
+    except Exception:
+        raise ValidationError({"moisture_percent": "Moisture must be a number."})
+    if moisture < 0 or moisture > 100:
+        raise ValidationError({"moisture_percent": "Moisture is a percentage between 0 and 100."})
+
+
+def _assert_owns_links(actor, *, farm=None, listing=None):
+    """A batch may only point at the actor's own farm and the actor's own listing.
+
+    An administrator is exempt because filing a trace for a farmer is oversight, which is the
+    job they were given the ADMIN workspace for; nobody else may reference a row they do not
+    own, whichever id the request body carried.
+    """
+    if farm is not None and not is_platform_admin(actor) and farm.owner_id != actor.pk:
+        raise ValidationError({"farm": "Pick one of your own farms."})
+    if listing is not None and not is_platform_admin(actor) and listing.seller_id != actor.pk:
+        raise ValidationError({"listing": "Link one of your own marketplace listings."})
+
+
+# ------------------------------------------------------------------ reading out
+
+
+def timeline(batch):
+    """The journey oldest first - the order a verifier reads a story in.
+
+    A viewset that prefetched `_journey` (see `traceability/views.py`) is answered from that
+    cache, so a page of twenty-five lots costs one extra query rather than twenty-five. The
+    direct read joins both accounts a passport names, so provenance never costs a query per
+    stage.
+    """
+    cached = getattr(batch, "_journey", None)
+    if cached is not None:
+        return list(cached)
+    return list(batch.events.select_related("recorded_by", "verified_by")
+                .order_by("occurred_on", "id"))
+
+
+def public_payload(batch):
+    """The whole privacy contract in one place, as a plain dict.
+
+    Everything a verifier may see, and nothing else: no phone, no email, no exact address, no
+    coordinates, no money figure, no internal id, no other farmer's row, and neither the
+    farmer's private `notes` nor their raw `quantity_quintal` - only the coarse band. The
+    serializer builds the response from this, so the two can never drift apart.
+
+    Every journey entry names its own source. A verifier sees who typed each stage and whether
+    an AgriSathi administrator recorded a check of it, so "the farmer said so" is never
+    presented as though it were measured - and a check is described for exactly what it is.
+    """
+    journey = timeline(batch)
+    checked = [event for event in journey if event.verified_at is not None]
+    return {
+        "public_code": batch.public_code,
+        "crop_name": batch.crop_name,
+        "variety": batch.variety,
+        "harvest_date": batch.harvest_date,
+        "grade": batch.grade,
+        "grade_display": batch.get_grade_display(),
+        "quantity_band": batch.quantity_band,
+        "farmer_name": farmer_display_name(batch.farmer),
+        "published_at": batch.published_at,
+        "share_location": bool(batch.share_location),
+        "location_label": batch.coarse_location if batch.share_location else None,
+        "share_contact": bool(batch.share_contact),
+        # A fixed sentence, not a piece of the profile: whatever the farmer opted into, the
+        # only contact detail this can ever name is the AgriSathi channel itself.
+        "contact_label": ("Message the farmer through AgriSathi - this page holds no phone "
+                          "number, email address or exact location.") if batch.share_contact
+                         else None,
+        # The passport, in three parts: what each figure is made of, how many stages somebody
+        # at AgriSathi has compared, and what such a comparison does and does not mean. The
+        # checker's own note stays private (`verification_note` is not in the list below) -
+        # free text from a staff account is not a field to hand to strangers.
+        "field_provenance": field_provenance(batch),
+        "checked_stages": len(checked),
+        "verification_meaning": VERIFICATION_MEANING,
+        "events": [{**provenance_bundle(event, batch),
+                    "stage": event.stage,
+                    "stage_display": event.get_stage_display(),
+                    "occurred_on": event.occurred_on,
+                    "label": event.label,
+                    "note": event.note,
+                    "checked_on": event.verified_at}
+                   for event in journey],
+    }
+
+
+def farmer_display_name(user):
+    """Whatever the farmer chose to be called, never their account email.
+
+    Full name if the profile carries one, otherwise the username - the handle they already
+    publish on the marketplace, so a trace never introduces a name nobody offered.
+    """
+    full_name = " ".join(part for part in (user.first_name, user.last_name) if part).strip()
+    return full_name or user.username
+
+
+def make_qr_image(batch, fmt=DEFAULT_QR_FORMAT):
+    """Render the verification URL as a QR picture. Returns `(bytes, content_type, filename)`.
+
+    `qrcode` is imported inside the function so the module stays importable if the optional
+    imaging backend is missing; that then surfaces as an honest 503 rather than a 500.
+    """
+    key = (fmt or DEFAULT_QR_FORMAT).strip().lower()
+    if key not in QR_FORMATS:
+        raise ValidationError({
+            "format": f"'{fmt}' is not a QR format AgriSathi renders. Use 'svg' or 'png'."
+        })
+    try:
+        import qrcode
+        from qrcode.constants import ERROR_CORRECT_M
+    except ImportError as exc:  # pragma: no cover - optional dependency
+        raise ServiceUnavailableError(
+            "QR rendering needs the 'qrcode' package, which is not installed on this server."
+        ) from exc
+
+    content_type, suffix = QR_FORMATS[key]
+    code = qrcode.QRCode(error_correction=ERROR_CORRECT_M, box_size=8, border=2)
+    code.add_data(qr_target(batch))
+    code.make(fit=True)
+    buffer = io.BytesIO()
+    if key == "png":
+        try:
+            from qrcode.image.pil import PilImage
+        except ImportError as exc:  # pragma: no cover - optional dependency
+            raise ServiceUnavailableError(
+                "PNG QR pictures need Pillow on the server. The SVG format works without it."
+            ) from exc
+        code.make_image(image_factory=PilImage).save(buffer, format="PNG")
+    else:
+        from qrcode.image.svg import SvgPathImage
+        code.make_image(image_factory=SvgPathImage).save(buffer)
+    return buffer.getvalue(), content_type, f"agrisathi-{batch.public_code}{suffix}"
+
+
+# ------------------------------------------------------------------ dashboard strip
+
+
+#: The five lots the strip lists; anything past that belongs on the page itself.
+FOCUS_LIMIT = 5
+
+METRIC_LABELS = [
+    ("batches_on_file", "Lots on file"),
+    ("published_batches", "Published lots"),
+    ("draft_batches", "Draft lots"),
+    ("withdrawn_batches", "Withdrawn lots"),
+    ("journey_events", "Journey stages recorded"),
+    ("checked_events", "Stages checked by AgriSathi"),
+    ("batch_views", "Public views of your lots"),
+    ("lots_viewed", "Lots viewed at least once"),
+    ("published_quantity_quintal", "Published quantity (quintals)"),
+    ("ungraded_batches", "Still ungraded"),
+    ("location_shared_batches", "Lots sharing a village"),
+    ("contact_shared_batches", "Lots inviting a message"),
+    ("avg_events_per_published_lot", "Average stages on a published lot"),
+    ("last_verified_on", "Last public view"),
+]
+
+
+def metric(key, label, value, hint=""):
+    return {"key": key, "label": label, "value": value, "hint": hint}
+
+
+def summary(user):
+    """Every traceability figure for this account's own lots, as live aggregates.
+
+    Scoped to the caller's rows even for an administrator: this feeds the farmer dashboard
+    strip, and widening it would show one farmer somebody else's interest in their lot.
+    Averages and "last" stamps are `None` when their denominator is empty, and `reason` says
+    which figure has no data behind it rather than reporting a zero as if it were a measurement.
+    """
+    batches = ProduceBatch.objects.filter(farmer=user)
+    counted = batches.aggregate(
+        total=Count("id"),
+        quantity=Sum("quantity_quintal", filter=Q(status=ProduceBatch.Status.PUBLISHED)),
+    )
+    published = batches.filter(status=ProduceBatch.Status.PUBLISHED)
+    events = BatchEvent.objects.filter(batch__farmer=user)
+    scans = BatchScan.objects.filter(batch__farmer=user)
+    lots_viewed = scans.values("batch").distinct().count()
+    labels = dict(METRIC_LABELS)
+
+    published_count = published.count()
+    average_events = (round(events.filter(batch__in=published).count() / published_count, 2)
+                      if published_count else None)
+    last_scan = scans.order_by("-created_at").values_list("created_at", flat=True).first()
+
+    reasons = []
+    if not counted["total"]:
+        reasons.append("no batches on file for this account, so every count here is a real zero")
+    if average_events is None:
+        reasons.append("avg_events_per_published_lot is null until a lot is published")
+    if last_scan is None:
+        reasons.append("last_verified_on is null until somebody opens a published code")
+
+    hints = {
+        "batches_on_file": "draft, published and withdrawn together",
+        "published_batches": "these are the codes a stranger can open",
+        "draft_batches": "private: their codes resolve to nothing yet",
+        "withdrawn_batches": "printed codes that now answer 'not found'",
+        "journey_events": "stages recorded across all your lots",
+        "checked_events": ("an administrator compared these with the lot's own records - not a "
+                           "lab test or a certificate"),
+        "batch_views": "counted look-ups only - no visitor identity is kept",
+        "lots_viewed": "distinct lots with at least one look-up",
+        "published_quantity_quintal": "the sum of your published lots, as you entered it",
+        "ungraded_batches": "no grade picked yet",
+        "location_shared_batches": "share_location switched on, coarse village only",
+        "contact_shared_batches": "share_contact switched on - no phone or email is published",
+        "avg_events_per_published_lot": ("mean stages per published lot" if average_events
+                                         is not None else "no published lot to average yet"),
+        "last_verified_on": "the most recent look-up of one of your codes",
+    }
+    value_of = {
+        "batches_on_file": counted["total"],
+        "published_batches": published_count,
+        "draft_batches": batches.filter(status=ProduceBatch.Status.DRAFT).count(),
+        "withdrawn_batches": batches.filter(status=ProduceBatch.Status.WITHDRAWN).count(),
+        "journey_events": events.count(),
+        "checked_events": events.filter(verified_at__isnull=False).count(),
+        "batch_views": scans.count(),
+        "lots_viewed": lots_viewed,
+        "published_quantity_quintal": (float(counted["quantity"]) if counted["quantity"]
+                                       else 0.0),
+        "ungraded_batches": batches.filter(grade=ProduceBatch.Grade.UNGRADED).count(),
+        "location_shared_batches": batches.filter(share_location=True).count(),
+        "contact_shared_batches": batches.filter(share_contact=True).count(),
+        "avg_events_per_published_lot": average_events,
+        "last_verified_on": last_scan,
+    }
+
+    recent = [
+        {
+            "id": row.id,
+            "public_code": row.public_code,
+            "crop_name": row.crop_name,
+            "status": row.status,
+            "status_display": row.get_status_display(),
+            "grade": row.grade,
+            "harvest_date": row.harvest_date,
+            "scan_count": row.scan_count,
+            "qr_target": qr_target(row),
+            "label": f"{row.crop_name} ({row.public_code})",
+            "hint": f"{row.get_status_display()}, harvested {row.harvest_date:%d %b %Y}, "
+                    f"{row.scan_count} public view{'s' if row.scan_count != 1 else ''}",
+            "to": TRACE_LINK,
+        }
+        # `-id` breaks a tie between lots stored in the same instant, so the strip is the same
+        # five lots on two refreshes instead of a lottery.
+        for row in batches.order_by("-created_at", "-id")[:FOCUS_LIMIT]
+    ]
+
+    return {
+        "scope": "your own batches",
+        "generated_at": timezone.now(),
+        "metrics": [metric(key, labels[key], value_of[key], hints[key])
+                    for key, _label in METRIC_LABELS],
+        "recent": recent,
+        "link": TRACE_LINK,
+        "reason": "; ".join(reasons) or None,
+    }
