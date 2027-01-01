@@ -1,5 +1,8 @@
 {
   "rewrites": [
+    { "source": "/api/(.*)", "destination": "https://agrisathi-api-sc56.onrender.com/api/$1" },
+    { "source": "/media/(.*)", "destination": "https://agrisathi-api-sc56.onrender.com/media/$1" },
+    { "source": "/django/admin/(.*)", "destination": "https://agrisathi-api-sc56.onrender.com/django/admin/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
