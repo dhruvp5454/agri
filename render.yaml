@@ -33,7 +33,7 @@ services:
       - key: TRACE_PUBLIC_BASE_URL
         value: https://agrisathi-smart.vercel.app
       - key: OPENAI_API_KEY
-        sync: false
+        value: ""
       - key: OPENAI_MODEL
         value: gemini-3.5-flash-lite
       - key: OPENAI_BASE_URL
